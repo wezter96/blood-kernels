@@ -16,7 +16,7 @@ gpu:
 	build/run
 
 assemble: emit
-	set -e; for arch in sm_80 sm_90 sm_121a; do \
+	set -e; for arch in sm_80 sm_90 sm_120 sm_121a; do \
 		build/emit $$arch > build/$$arch.ptx; \
 		ptxas -arch=$$arch build/$$arch.ptx -o build/$$arch.cubin; \
 	done

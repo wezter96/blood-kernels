@@ -61,3 +61,27 @@ Run `make sanitize` with NVIDIA Compute Sanitizer to check device memory accesse
 [Anomaly](https://github.com/anomalyco/blood) created Blood. NVIDIA provides [PTX](https://docs.nvidia.com/cuda/parallel-thread-execution/) and the [CUDA Driver API](https://docs.nvidia.com/cuda/cuda-driver-api/). [MiaAI-Lab](https://github.com/MiaAI-Lab) created the original engine and CUDA kernels used by the separate recipe. [Mistral AI](https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview) created the model. Mia credits [Ash Hart’s TensorFold](https://github.com/ashhart/TensorFold) for the multi-stream draft-depth idea.
 
 [MIT](LICENSE) · [Blood license](licenses/Blood-MIT.txt)
+
+## RTX 5090 experiment
+
+This fork adds an explicit generic SM120 emitter. The default example still targets GB10. Use the emitter directly for Blackwell desktop GPUs. The Blood CUDA demo remains specific to SM121a.
+
+```sh
+mkdir -p build
+blood build emit.main -o build/emit
+build/emit sm_120 > build/sm_120.ptx
+ptxas -arch=sm_120 -v build/sm_120.ptx -o build/sm_120.cubin
+c++ -std=c++17 -O2 -x c++ tests/rmsnorm.cu -o build/reference
+build/reference
+```
+
+The two weighted RMSNorm entries use contiguous BF16 input and output rows of 2,048 elements, 2,048 BF16 weights, FP32 accumulation and one 256-thread block per row. Use distinct 16-byte aligned buffers and a positive finite epsilon. Pass input pointer, weight pointer, float epsilon, output pointer and unsigned 32-bit row count. The grid is one dimensional. Extra blocks return before memory access. The ordinary entry is `rmsnorm_2048`. The `_pdl` variant adds programmatic dependency instructions.
+
+On an idle SM120 GPU with a compatible driver and CUDA toolkit, run the standalone check after assembly.
+
+```sh
+nvcc -std=c++17 -O3 -arch=sm_120 tests/rmsnorm.cu -lcuda -o build/check
+build/check build/sm_120.cubin
+```
+
+Both PTX variants must match the standalone CUDA control bit for bit and stay within one BF16 step of the double-precision reference on these finite examples. Each correctness launch includes an extra block and checks an output guard. Timing uses ordinary launches, 20 warmups and nine rotated rounds of 200 calls per variant per nonempty size. The CUDA event averages include any GPU idle intervals between launches. This does not exercise a dependent producer, CUDA graph capture, model output parity or end-to-end decoding. CPU checks alone cannot validate PTX.

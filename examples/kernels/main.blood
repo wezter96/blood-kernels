@@ -13,5 +13,10 @@ pub fn source(target: ptx.Target) -> str fails { ptx.Invalid } {
         body: "mul.rn.f32 %y, %x0, %x0;"
     })?
     let sum = ptx.row_sum_f32("row_sum")?
+    if target == .Sm120 {
+        let norm = ptx.rmsnorm_bf16_2048("rmsnorm_2048", false)?
+        let chained = ptx.rmsnorm_bf16_2048("rmsnorm_2048_pdl", true)?
+        return ptx.program(target, [axpy, square, sum, norm, chained])
+    }
     ptx.program(target, [axpy, square, sum])
 }

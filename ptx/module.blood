@@ -3,12 +3,13 @@ namespace ptx
 /// sm_121a uses architecture-specific instructions on GB10.
 /// All modules use PTX ISA 8.8, 64-bit addresses and a single target.
 @derive(Copy, Eq)
-pub enum Target { Sm80, Sm90, Sm121a }
+pub enum Target { Sm80, Sm90, Sm120, Sm121a }
 
 pub fn header(target: Target) -> str {
     let arch = match target {
         .Sm80 => "sm_80",
         .Sm90 => "sm_90",
+        .Sm120 => "sm_120",
         .Sm121a => "sm_121a",
     }
     ".version 8.8\n.target $arch\n.address_size 64\n\n"

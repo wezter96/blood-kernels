@@ -35,3 +35,16 @@ test "target and vector register sequence" {
     assert header(.Sm80).contains(".target sm_80")
     assert header(.Sm90).contains(".target sm_90")
 }
+
+test "generic SM120 and guarded RMSNorm" {
+    assert header(.Sm120).contains(".target sm_120\n")
+    let norm = rmsnorm_bf16_2048("norm", false)?
+    assert norm.contains(".reqntid 256, 1, 1")
+    assert norm.find("@%skip ret;")? < norm.find("ld.global.v4.u32")?
+    assert norm.contains("mul.wide.u32 %offset, %row, 4096;")
+    assert norm.contains("cvt.rn.bf16.f32 %h7, %tmp;")
+    assert norm.contains("bar.sync 0;")
+    assert !norm.contains("griddepcontrol")
+    let chained = rmsnorm_bf16_2048("norm_pdl", true)?
+    assert chained.find("griddepcontrol.wait;")? < chained.find("ld.global.v4.u32")?
+}

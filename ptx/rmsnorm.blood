@@ -1,0 +1,87 @@
+namespace ptx
+
+/// Weighted BF16 RMSNorm. One 256-thread block per contiguous 2048-element row.
+/// Arguments are x, weights, epsilon, output, rows. All pointers need 16-byte
+/// alignment. Use the chained variant only with programmatic launch support.
+pub fn rmsnorm_bf16_2048(name: str, chained: bool) -> str fails { Invalid } {
+    symbol(name)?
+    let s = ".visible .entry $name(\n"
+    s.push("""
+    .param .u64 input_ptr, .param .u64 weights_ptr, .param .f32 epsilon,
+    .param .u64 output_ptr, .param .u32 rows
+)
+.reqntid 256, 1, 1 {
+    .shared .align 4 .b32 partials[8];
+    .reg .pred %skip, %first, %active;
+    .reg .b32 %row, %n, %thread, %lane, %warp, %addr, %v<8>;
+    .reg .b64 %in, %weights, %out, %offset, %localoff;
+    .reg .b16 %h<16>;
+    .reg .f32 %x<8>, %w<8>, %sum, %tmp, %eps, %inv;
+""")
+    s.push("\n")
+    if chained {
+        s.push("    griddepcontrol.launch_dependents;\n    griddepcontrol.wait;\n")
+    }
+    s.push("""
+    mov.u32 %row, %ctaid.x;
+    ld.param.u32 %n, [rows];
+    setp.ge.u32 %skip, %row, %n;
+    @%skip ret;
+    ld.param.u64 %in, [input_ptr];
+    ld.param.u64 %weights, [weights_ptr];
+    ld.param.u64 %out, [output_ptr];
+    ld.param.f32 %eps, [epsilon];
+    mov.u32 %thread, %tid.x;
+    mul.wide.u32 %offset, %row, 4096;
+    mul.wide.u32 %localoff, %thread, 16;
+    add.u64 %offset, %offset, %localoff;
+    add.u64 %in, %in, %offset;
+    add.u64 %out, %out, %offset;
+    add.u64 %weights, %weights, %localoff;
+    mov.f32 %sum, 0f00000000;
+""")
+    s.push("\n")
+    load4(mut s, "ld.global.v4.u32", "v", 0, "%in", 0)
+    load4(mut s, "ld.global.v4.u32", "v", 4, "%weights", 0)
+    for i in 0..8 {
+        s.push("    mov.b32 {%h${2*i}, %h${2*i+1}}, %v$i;\n")
+    }
+    for i in 0..8 {
+        s.push("    cvt.f32.bf16 %x$i, %h$i;\n")
+        s.push("    cvt.f32.bf16 %w$i, %h${8+i};\n")
+        s.push("    fma.rn.f32 %sum, %x$i, %x$i, %sum;\n")
+    }
+    warp_sum(mut s, "%sum", "%tmp", false)
+    s.push("""
+    and.b32 %lane, %thread, 31;
+    shr.u32 %warp, %thread, 5;
+    setp.eq.u32 %first, %lane, 0;
+    mov.u32 %addr, partials;
+    mad.lo.u32 %addr, %warp, 4, %addr;
+    @%first st.shared.f32 [%addr], %sum;
+    bar.sync 0;
+    mov.u32 %addr, partials;
+    mad.lo.u32 %addr, %lane, 4, %addr;
+    setp.lt.u32 %active, %lane, 8;
+    mov.f32 %sum, 0f00000000;
+    @%active ld.shared.f32 %sum, [%addr];
+""")
+    s.push("\n")
+    for step in [4u64, 2, 1] {
+        s.push("    shfl.sync.bfly.b32 %tmp, %sum, $step, 31, 0xffffffff;\n")
+        s.push("    add.rn.f32 %sum, %sum, %tmp;\n")
+    }
+    s.push("    shfl.sync.idx.b32 %sum, %sum, 0, 31, 0xffffffff;\n")
+    s.push("    fma.rn.f32 %sum, %sum, 0f3a000000, %eps;\n")
+    s.push("    rsqrt.approx.f32 %inv, %sum;\n")
+    for i in 0..8 {
+        s.push("    mul.rn.f32 %tmp, %x$i, %inv;\n")
+        s.push("    mul.rn.f32 %tmp, %tmp, %w$i;\n")
+        s.push("    cvt.rn.bf16.f32 %h$i, %tmp;\n")
+    }
+    for i in 0..4 {
+        s.push("    mov.b32 %v$i, {%h${2*i}, %h${2*i+1}};\n")
+    }
+    s.push("    st.global.v4.u32 [%out], {%v0, %v1, %v2, %v3};\n    ret;\n}\n")
+    s
+}

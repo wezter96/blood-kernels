@@ -6,9 +6,10 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } {
     let target: ptx.Target = match arch {
         "sm_80" => .Sm80,
         "sm_90" => .Sm90,
+        "sm_120" => .Sm120,
         "sm_121a" => .Sm121a,
         _ => {
-            std.sys.Stdio.eprintln("usage: emit [sm_80|sm_90|sm_121a]")
+            std.sys.Stdio.eprintln("usage: emit [sm_80|sm_90|sm_120|sm_121a]")
             return 2
         },
     }
