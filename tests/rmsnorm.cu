@@ -51,7 +51,7 @@ static void check(const std::vector<Bits>& got, const std::vector<Bits>& ref, un
     std::fprintf(stderr,"%s failed (%d)\n",#expr,int(status)); std::exit(1); } } while(0)
 
 // Standalone CUDA control with matching vector IO and reduction order.
-__global__ void control(const __nv_bfloat16* x, const __nv_bfloat16* w,
+extern "C" __global__ void control(const __nv_bfloat16* x, const __nv_bfloat16* w,
                         float eps, __nv_bfloat16* y, unsigned rows) {
     if (blockIdx.x>=rows) return;
     unsigned t=threadIdx.x, index=blockIdx.x*256+t;
@@ -79,7 +79,7 @@ __global__ void control(const __nv_bfloat16* x, const __nv_bfloat16* w,
     reinterpret_cast<uint4*>(y)[index]=result;
 }
 
-static void trial(CUmodule module, const std::vector<Bits>& x, const std::vector<Bits>& w,
+static void trial(CUmodule module, CUmodule native, const std::vector<Bits>& x, const std::vector<Bits>& w,
                   const std::vector<Bits>& ref, unsigned rows) {
     __nv_bfloat16 *in, *weights, *out;
     size_t size=ref.size()*sizeof(Bits);
@@ -90,16 +90,12 @@ static void trial(CUmodule module, const std::vector<Bits>& x, const std::vector
     GPU(cudaMemcpy(weights,w.data(),width*sizeof(Bits),cudaMemcpyHostToDevice));
     float eps=epsilon;
     void* args[]={&in,&weights,&eps,&out,&rows};
-    CUfunction fn[2];
-    GPU(cuModuleGetFunction(&fn[0],module,"rmsnorm_2048"));
-    GPU(cuModuleGetFunction(&fn[1],module,"rmsnorm_2048_pdl"));
+    CUfunction fn[3];
+    GPU(cuModuleGetFunction(&fn[0],native,"control"));
+    GPU(cuModuleGetFunction(&fn[1],module,"rmsnorm_2048"));
+    GPU(cuModuleGetFunction(&fn[2],module,"rmsnorm_2048_pdl"));
     auto launch=[&](int variant,unsigned blocks) {
-        if (!variant) {
-            control<<<blocks,256>>>(in,weights,eps,out,rows);
-            GPU(cudaGetLastError());
-        } else {
-            GPU(cuLaunchKernel(fn[variant-1],blocks,1,1,256,1,1,0,nullptr,args,nullptr));
-        }
+        GPU(cuLaunchKernel(fn[variant],blocks,1,1,256,1,1,0,nullptr,args,nullptr));
     };
     std::vector<Bits> got(ref.size()),baseline;
     for(int i=0;i<3;i++) {
@@ -139,12 +135,13 @@ int main(int argc,char** argv) {
     require(pack(1.00390625f)==0x3f80 && pack(1.01171875f)==0x3f82,"ties to even");
     require(pack(-1.f)==0xbf80 && unpack(0x3f80)==1.f,"BF16 conversion");
 #ifdef __CUDACC__
-    require(argc==2,"pass the sm_120 cubin");
+    require(argc==3,"pass the Blood and control cubins");
     GPU(cudaSetDevice(0));
     cudaDeviceProp dev{};
     GPU(cudaGetDeviceProperties(&dev,0));
     require(dev.major==12 && dev.minor==0,"requires SM120");
-    CUmodule module;
+    CUmodule module,native;
+    GPU(cuModuleLoad(&native,argv[2]));
     GPU(cuModuleLoad(&module,argv[1]));
     std::puts("rows,round,variant,us_per_launch");
 #else
@@ -175,11 +172,12 @@ int main(int argc,char** argv) {
         }
         check(sim,ref,rows);
 #ifdef __CUDACC__
-        trial(module,x,w,ref,rows);
+        trial(module,native,x,w,ref,rows);
 #endif
     }
 #ifdef __CUDACC__
     GPU(cuModuleUnload(module));
+    GPU(cuModuleUnload(native));
 #endif
     std::fprintf(stderr,"reference checks passed\n");
 }

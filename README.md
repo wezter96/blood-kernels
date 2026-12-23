@@ -80,8 +80,9 @@ The two weighted RMSNorm entries use contiguous BF16 input and output rows of 2,
 On an idle SM120 GPU with a compatible driver and CUDA toolkit, run the standalone check after assembly.
 
 ```sh
+nvcc -std=c++17 -O3 -arch=sm_120 -cubin tests/rmsnorm.cu -o build/control.cubin
 nvcc -std=c++17 -O3 -arch=sm_120 tests/rmsnorm.cu -lcuda -o build/check
-build/check build/sm_120.cubin
+build/check build/sm_120.cubin build/control.cubin
 ```
 
-Both PTX variants must match the standalone CUDA control bit for bit and stay within one BF16 step of the double-precision reference on these finite examples. Each correctness launch includes an extra block and checks an output guard. Timing uses ordinary launches, 20 warmups and nine rotated rounds of 200 calls per variant per nonempty size. The CUDA event averages include any GPU idle intervals between launches. This does not exercise a dependent producer, CUDA graph capture, model output parity or end-to-end decoding. CPU checks alone cannot validate PTX.
+Both PTX variants must match the standalone CUDA control bit for bit and stay within one BF16 step of the double-precision reference on these finite examples. Each correctness launch includes an extra block and checks an output guard. Timing uses the same ordinary CUDA driver launch path for all variants, 20 warmups and nine rotated rounds of 200 calls per variant per nonempty size. The CUDA event averages include any GPU idle intervals between launches. This does not exercise a dependent producer, CUDA graph capture, model output parity or end-to-end decoding. CPU checks alone cannot validate PTX.
